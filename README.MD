@@ -5,6 +5,8 @@
 A native Win32/Win64 Total Commander WLX plugin for viewing and editing XML
 files in a combined tree, virtual table, and formatted text view.
 
+Current version: **2.0.17.0**.
+
 ## Highlights
 
 xmltab turns Total Commander's Lister into a fast XML workbench: browse the
@@ -14,11 +16,16 @@ source view, and edit values without losing the original file style.
 - See XML as structure and data at the same time: synchronized tree, virtual
   grid, and formatted text view.
 - Work comfortably with big files: owner-data grid, sampled column sizing,
-  lazy unfolding for huge roots, and incremental syntax highlighting while
-  scrolling.
+  sparse DOM-backed cells with a bounded text cache, lazy unfolding for huge
+  roots, and incremental syntax highlighting while scrolling.
 - Make table data readable: natural Unicode sorting, three-click original
   order restore, powerful column filters, Flat View for repeated XML records,
   and pixel-accurate decimal alignment even with proportional fonts.
+  Headers and filters stay aligned and repaint together during horizontal
+  scrolling, including keyboard navigation in wide Flat Views.
+  Batched filter layout avoids repeated font measurements; offscreen cells
+  skip custom drawing. A focused filter keeps its input and focus when scrolled
+  out of view, and filter separators remain visible after clicking a cell.
 - Edit with confidence: inline editing for attributes, text, comments, CDATA,
   processing instructions, and simple element text; insert blank structural
   row copies; delete rows or columns in edit mode.
@@ -31,6 +38,18 @@ source view, and edit values without losing the original file style.
   selection colors.
 - Feel native in Total Commander: Win32 and Win64 WLX builds, GPX detection
   by default, context menus, and host hotkey forwarding where it belongs.
+- Choose your language: English, German, Czech, Russian, Ukrainian, Danish and
+  Chinese (simplified and traditional), including the tree, table and text
+  context menus.
+- Export table rows with coordinates as GPX waypoints.
+
+## Background
+
+This project is a Lazarus/FPC migration and extended implementation of the
+original C plugin
+[little-brother/xmltab-wlx](https://github.com/little-brother/xmltab-wlx).
+The original source is retained in [`xmltab-wlx-orig`](xmltab-wlx-orig) for
+reference.
 
 ## Installation
 
@@ -39,6 +58,23 @@ source view, and edit values without losing the original file style.
    plugins**.
 3. Add `xmltab.wlx`.
 4. Restart Total Commander after replacing an already loaded plugin binary.
+
+Copy the `language` folder beside the plugin DLLs as well to use translations.
+The built-in English interface remains available without external language files.
+
+## Languages
+
+`language = Auto` in `[xmltab]` follows the Windows UI language. Set `language`
+to `en`, `de`, `cs`, `ru`, `uk`, `da`, `zh-CN` or `zh-TW` to select a language
+explicitly, then reopen the viewer. Regional codes such as `da-DK` fall back to `da.lng`.
+Menus (including their theme submenus), tabs, status messages, generic column
+headers, loading text and confirmation questions are translated; XML data,
+XPath, numeric Flat View levels and keyboard actions are unchanged.
+
+Catalogs are UTF-8 `language/<code>.lng` files with a `[strings]` section.
+Missing files, missing keys and empty translations fall back to English.
+Additional languages need only another catalog file, not a code change.
+Preserve `%s` and `%d` placeholders when translating confirmation questions.
 
 ## Main Controls
 
@@ -53,12 +89,77 @@ source view, and edit values without losing the original file style.
 | `Ctrl+L` | Locate the text-view position in the XML tree |
 | `Ctrl+C` | Copy the current cell, selected rows' current column when `copy-column=1`, or XPath when the tree has focus |
 | `Ctrl+Shift+C` | Copy selected rows using the configured `column-delimiter` |
+| `Ctrl+Click` | Mark or unmark a row |
+| `Shift+Click` | Mark all rows from the last clicked row to this one; with `Ctrl` add them |
+| `Shift+Up`, `Shift+Down`, `Shift+PgUp`, `Shift+PgDn`, `Shift+Home`, `Shift+End` | Extend or reduce the marked rows |
+| `Ctrl+Shift+Up`, `Ctrl+Shift+Down` | Mark up to the first or last row |
 | `Ctrl+Mouse wheel` | Zoom |
 | Column-header click | Natural sort: ascending, descending, original order |
 | Drag splitter | Resize the XML tree and grid areas |
 
 The context menus expose editing, saving, filtering, formatting, Locate,
-XPath copying, column visibility, and theme actions.
+XPath copying, column visibility, GPX export, and theme actions. A right click
+on a selected row keeps all selected rows. Copying a cell or XPath, inserting
+and deleting still use the clicked row. Marked rows stay marked when the table is
+sorted; a filter only removes the mark from rows it hides.
+
+## Export As GPX
+
+**Export as GPX...** in the grid context menu writes rows with coordinates as
+GPX 1.1 waypoints, for example for a map viewer or a GPS device.
+
+- All visible rows are exported in the displayed order. If two or more rows are
+  marked, only these are preselected. The dialog can switch between both.
+- The columns for name, comment, description, latitude and longitude are proposed
+  from the header, e.g. `lat`, `@lat` or `pos.@lat`, and can be changed. Name,
+  comment and description are optional.
+- Coordinates are decimal degrees with `.` or `,`. Rows with missing or invalid
+  coordinates are skipped and counted.
+- `gpx-comment-target` in `xmltab.ini` selects whether the comment is written to
+  `cmt`, to `desc` or to both.
+- The open file itself cannot be overwritten; choose another name for a GPX file.
+
+With the default `both`, the row
+
+```xml
+<station lat="51,2983" lon="6,8221"><name>DB0XYZ</name><comment>Ratingen, DE</comment></station>
+```
+
+becomes
+
+```xml
+<wpt lat="51.2983" lon="6.8221">
+  <name>DB0XYZ</name>
+  <cmt>Ratingen, DE</cmt>
+  <desc>Ratingen, DE</desc>
+</wpt>
+```
+
+## Startup And Large Files
+
+The correctly sized viewer returns to Total Commander before loading starts.
+A themed loading surface is shown; a window timer then reads and parses the XML
+on the UI thread. This is not a background thread or a streaming XML parser:
+the complete DOM is still required before data can appear. Parse failures close
+the pending viewer and are reported to the debug output.
+
+Original source text is reused from the single file read. Grid cells hold sparse
+DOM references and resolve text on demand in a bounded cache. Filtering reads
+the requested columns; sorting prepares only the selected column's keys. A
+Grid startup does not format Text, and a Text startup determines the table's
+status summary without creating its cells, filters or column widths. The grid
+is built when first requested. Startup selection and `max-unfold-size` rules
+are unchanged.
+
+Closing remains synchronous and releases all document data before DLL unload.
+Once window destruction starts, late UI notifications no longer perform
+redundant header queries or restart layout/loading work.
+
+`max-column-samples` controls evenly distributed rows for column widths,
+numeric classification and decimal anchors. Unsampled text is still drawn as
+text, but does not reclassify the entire column. Unsampled numeric outliers
+do not move the anchors; raise the sample count when needed. `0` means no
+sampled values, not unlimited. No full-table decoding runs later in a timer.
 
 ## Text View
 
@@ -129,7 +230,10 @@ light and dark variants:
 | XML comments | `xml-comment-color` | `xml-comment-color-dark` |
 
 All shipped color keys are read at startup and reapplied when switching
-themes. Tabs and the status bar retain their Windows system colors.
+themes. `dark-theme=0` forces the light color set, `dark-theme=1` forces the
+dark color set, and `dark-theme=2` follows Total Commander's live dark-mode
+notifications through `ListSendCommand(lc_newparams, ...)` and the
+`lcp_darkmode` flag.
 
 Behavior settings:
 
@@ -137,8 +241,9 @@ Behavior settings:
 |---|---:|---|
 | `copy-column` | `0` | `0`: `Ctrl+C` copies the current cell. `1`: copies the current column from selected rows. |
 | `column-delimiter` | Tab | First configured character used between cells when copying rows. An empty value uses Tab. |
+| `dark-theme` | `2` | `0`: always light. `1`: always dark. `2`: follow Total Commander dark mode via `ListSendCommand(lc_newparams, ...)`. Existing `0`/`1` INIs keep their explicit behavior. |
 | `disable-grid-lines` | `0` | `0`: show grid lines. `1`: hide grid lines. Applied when opening a viewer. |
-| `decimal-align` | `1` | Align numeric-only columns containing recognized comma/dot decimals or integers. Integers in mixed integer/float columns end at the decimal anchor; integer-only columns remain right-aligned. |
+| `decimal-align` | `1` | Align columns classified as numeric by the sample. Integers share the decimal anchor in sampled mixed integer/float columns; sampled integer-only columns remain right-aligned. Unsampled text stays normal text. |
 | `disable-np-keys` | `0` | Disable forwarding `N` and `P` to Total Commander when set to `1`. |
 | `disable-num-keys` | `0` | Disable forwarding keys `1` through `8` and `Ctrl+0` through `Ctrl+9` column sorting when set to `1`. |
 | `exit-by-q` | `0` | Forward `Q` to Total Commander when set to `1`. |
@@ -146,6 +251,9 @@ Behavior settings:
 | `filter-align` | `0` | Filter text alignment: `-1` left, `0` center, `1` right. |
 | `filter-case-sensitive` | `0` | Use case-sensitive filtering when set to `1`. |
 | `filter-row` | `1` | Show the filter row when set to `1`. |
+| `gpx-comment-target` | `both` | GPX export: write the comment column to `cmt`, `desc` or `both`. With `both`, a chosen description column replaces the comment in `desc`; with `desc`, comment and description are joined. |
+| `gpx-name-column`, `gpx-comment-column`, `gpx-description-column`, `gpx-lat-column`, `gpx-lon-column` | | Columns of the last GPX export, written by the plugin; `(none)` means deliberately not used. A description column that was only proposed automatically is stored only if the comment column is not `cmt`. |
+| `max-column-samples` | `1000` | Maximum evenly distributed rows for widths, numeric classification and decimal anchors; `0`: no sampled values. |
 | `max-unfold-size` | `5000000` | Automatically unfold the first element only when the XML file is smaller; `0` means unlimited. |
 | `tab-no` | `0` | Startup tab and persisted active tab: `0` = Grid, `1` = Text. |
 
@@ -176,8 +284,10 @@ The repository contains focused tests for:
 - INI precedence, numeric inline comments, and theme color application;
 - Unicode natural sorting and sampled column sizing;
 - decimal recognition and real-WLX custom-draw regression coverage;
+- GPX export of the real plugin, including dialog, filter, sort order and marked rows;
 - debounced filtering plus WLX loading, tree/grid behavior, continued search, Locate, and
   artifact-free editing.
 
 See [`tests/README.md`](tests/README.md) and
 [`MIGRATIONSSTATUS.md`](MIGRATIONSSTATUS.md) for details.
+
